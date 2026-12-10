@@ -17,7 +17,7 @@ try {
  const history=Buffer.from(prepare('./public/history.php')).toString('base64');
  const push=Buffer.from(prepare('./public/device-test.php')).toString('base64');
  const endpointTests=read('./companion-endpoints.test.php').replace(/^<\?php\s*/,'');
- const code=read('./private/history.php')+'\nob_start();\n'+tests+
+ const code=read('./private/mysql-storage.php').replace('declare(strict_types=1);','')+'\n'+read('./private/history.php').replace(/^<\?php\s*/,'').replace('declare(strict_types=1);','')+'\nob_start();\n'+tests+
    "\n$historyEndpoint=base64_decode('"+history+"');$testEndpoint=base64_decode('"+push+"');\n"+endpointTests;
  const result=await php.runStream({code});
  const out=await result.stdoutText,err=await result.stderrText;

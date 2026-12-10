@@ -10,7 +10,7 @@ try{
   .replaceAll('time()',"$GLOBALS['now']")
   .replace(/file_get_contents\('php:\/\/input',false,null,0,\d+\)/g,"$GLOBALS['request_body']")
   .replace('catch(Throwable $e){','catch(Throwable $e){if($e instanceof LogResponse)throw $e;');
- const code='<?php '+read('./private/history.php')+'\n'+read('./private/device-logs.php')+
+ const code='<?php '+read('./private/mysql-storage.php')+'\n'+read('./private/history.php')+'\n'+read('./private/device-logs.php')+
   "\n$logEndpoint=base64_decode('"+Buffer.from(prepare('./public/device-logs.php')).toString('base64')+
   "');$historyEndpoint=base64_decode('"+Buffer.from(prepare('./public/history.php')).toString('base64')+"');\n"+
   read('./device-logs.test.php');

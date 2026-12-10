@@ -4,8 +4,8 @@ if(!defined('PAW_PRIVATE'))define('PAW_PRIVATE',(getenv('PAWPOWER_PRIVATE_DIR') 
 ini_set('display_errors','0');
 header('Cache-Control: no-store');header('X-Content-Type-Options: nosniff');
 try {
-    require PAW_PRIVATE.'/backend.php';
-    require PAW_PRIVATE.'/history.php';
+    if(!function_exists('paw_json')){require PAW_PRIVATE.'/backend.php';}
+    if(!function_exists('paw_history_fields')){require PAW_PRIVATE.'/history.php';}
     if(($_SERVER['HTTPS']??'')!=='on' && ($_SERVER['SERVER_PORT']??'')!=='443')
         paw_json(['error'=>'HTTPS required'],400);
     $config=paw_config();$method=$_SERVER['REQUEST_METHOD']??'';
@@ -15,7 +15,7 @@ try {
         paw_auth($config['device_tokens'][$device]);
         if(is_file(PAW_PRIVATE.'/device-logs.php')){require_once PAW_PRIVATE.'/device-logs.php';}
         $logSupport=function_exists('paw_log_validate');
-        $raw=file_get_contents('php://input',false,null,0,12289);
+        $raw=($GLOBALS['paw_sync_context']['body'] ?? file_get_contents('php://input',false,null,0,12289));
         if($raw===false||strlen($raw)>12288)paw_json(['error'=>'Request too large'],413);
         try {
             $body=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
@@ -53,9 +53,9 @@ try {
             }
             paw_write($metaPath,['time'=>$now,'values'=>$values]);
             // Keep 31 local calendar days, without accepting filenames from a caller.
-            foreach(glob(PAW_PRIVATE.'/history-'.$device.'-????-??-??.json')?:[] as$file) {
+            foreach(paw_storage_glob(PAW_PRIVATE.'/history-'.$device.'-????-??-??.json')?:[] as$file) {
                 $date=substr(basename($file),-15,10);
-                if($date<paw_history_oldest($now))unlink($file);
+                if($date<paw_history_oldest($now))paw_storage_delete($file);
             }
             return ['ok'=>true,'logs_supported'=>$logSupport]+($logs!==null?['logs'=>true]:[]);
         });
@@ -101,7 +101,7 @@ try {
         return ['server_time'=>$now,'timezone'=>'America/Detroit','devices'=>$devices];
     });
     paw_json($result);
-}catch(Throwable $e){
+}catch(Throwable $e){if($e instanceof PawSyncResponse)throw $e;
     error_log('PawPower history: '.get_class($e));
     http_response_code(503);header('Content-Type: application/json');echo '{"error":"History unavailable"}';
 }

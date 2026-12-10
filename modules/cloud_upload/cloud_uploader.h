@@ -56,6 +56,15 @@ class Uploader {
         status_ = LOCAL_ERROR; return false;
       }
     }
+    if(!battery_){
+      battery_requests_=xQueueCreate(1,sizeof(ConfigMessage));
+      battery_results_=xQueueCreate(1,sizeof(ConfigMessage));
+      if(!battery_requests_ || !battery_results_){
+        if(battery_requests_)vQueueDelete(battery_requests_);
+        if(battery_results_)vQueueDelete(battery_results_);
+        battery_requests_=nullptr;battery_results_=nullptr;status_=LOCAL_ERROR;return false;
+      }
+    }
     equipment_requests_ = xQueueCreate(1, sizeof(ConfigMessage));
     equipment_results_ = xQueueCreate(1, sizeof(ConfigMessage));
     queue_ = xQueueCreate(1, sizeof(Snapshot));
@@ -235,7 +244,7 @@ class Uploader {
 
  private:
   struct Snapshot { int64_t created_us; char body[1024]; char days[1024]; char history_body[1024]; char equipment[512]; char errors[2048]; };
-  struct Reply { esp_err_t error; int status; std::string body; };
+  struct Reply { esp_err_t error; int status; std::string body; bool truncated=false; };
   struct ConfigMessage { uint32_t sequence; char body[2048]; };
   Snapshot loop_snapshot_{}, worker_snapshot_{};
   ConfigMessage loop_message_{}, worker_message_{}, worker_reply_{};
@@ -254,6 +263,7 @@ class Uploader {
   QueueHandle_t queue_ = nullptr;
   TaskHandle_t task_ = nullptr;
   std::string url_, base_url_, test_url_, bearer_;
+  bool sync_available_=false;int64_t next_sync_probe_=0;uint32_t sync_preferences_sequence_=0;
   std::atomic<Status> status_{WAITING},last_upload_status_{WAITING};
   std::atomic<bool> uploads_enabled_{false};
   std::atomic<TestStatus> test_status_{READY};
@@ -263,24 +273,25 @@ class Uploader {
 
   static esp_err_t capture(esp_http_client_event_t *event) {
     if (event->event_id == HTTP_EVENT_ON_DATA && event->user_data && event->data_len > 0) {
-      auto &body = *static_cast<std::string *>(event->user_data);
-      const size_t available = 2048 - body.size();
-      body.append(static_cast<const char *>(event->data),
+      auto &reply = *static_cast<Reply *>(event->user_data);
+      const size_t available = 16384 - reply.body.size();
+      if(static_cast<size_t>(event->data_len)>available)reply.truncated=true;
+      reply.body.append(static_cast<const char *>(event->data),
           std::min(available, static_cast<size_t>(event->data_len)));
     }
     return ESP_OK;
   }
 
-  Reply send(const std::string &url, const char *body, bool capture_body, bool get = false) {
+  Reply send(const std::string &url, const char *body, bool capture_body, bool get = false, int timeout_ms = 5000) {
     Reply reply{ESP_FAIL, 0, {}};
     if (!uploads_enabled_.load()) return reply;
     esp_http_client_config_t config{};
     config.url = url.c_str();
     config.method = get ? HTTP_METHOD_GET : HTTP_METHOD_POST;
-    config.timeout_ms = 5000;
+    config.timeout_ms = timeout_ms;
     config.crt_bundle_attach = esp_crt_bundle_attach;
     config.disable_auto_redirect = true;
-    if (capture_body) { config.event_handler = capture; config.user_data = &reply.body; }
+    if (capture_body) { config.event_handler = capture; config.user_data = &reply; }
     auto client = esp_http_client_init(&config);
     if (!client) return reply;
     esp_http_client_set_header(client, "Authorization", bearer_.c_str());
@@ -343,6 +354,104 @@ class Uploader {
     auto &m=worker_reply_;std::memset(&m,0,sizeof(m));
     if(result.size()<sizeof(m.body)){std::memcpy(m.body,result.c_str(),result.size()+1);xQueueOverwrite(equipment_results_,&m);}
   }
+  void probe_sync() {
+    const auto now=esp_timer_get_time();if(now<next_sync_probe_)return;
+    next_sync_probe_=now+300000000LL;
+    const auto reply=send(base_url_+"/device-sync.php?device="+(battery_?"pawpower":"tracer"),"",true,true);
+    sync_available_=false;
+    if(reply.error==ESP_OK&&reply.status==200&&!reply.truncated)
+      esphome::json::parse_json(reply.body,[this](JsonObject root)->bool{
+        sync_available_=root["version"].is<int>()&&root["version"].as<int>()==1&&root["sync"].is<bool>()&&root["sync"].as<bool>();return true;
+      });
+  }
+  void sync_work(int64_t &next_config) {
+    auto &snapshot=worker_snapshot_;auto &message=worker_message_;
+    const bool received=xQueueReceive(queue_,&snapshot,pdMS_TO_TICKS(500))==pdTRUE;
+    if(!uploads_enabled_.load())return;
+    const auto now=esp_timer_get_time();
+    const bool fresh=received&&now-snapshot.created_us<=15000000LL;
+    std::string preferences,equipment,battery;uint32_t preferences_sequence=sync_preferences_sequence_,equipment_sequence=0;
+    bool have_preferences=false,preferences_get=false,have_equipment=false,have_battery=false;
+    if(battery_&&xQueueReceive(config_requests_,&message,0)==pdTRUE){
+      preferences=message.body;preferences_sequence=message.sequence;sync_preferences_sequence_=message.sequence;have_preferences=true;
+    }else if(battery_&&fresh&&now>=next_config){have_preferences=true;preferences_get=true;}
+    if(xQueueReceive(equipment_requests_,&message,0)==pdTRUE){equipment=message.body;equipment_sequence=message.sequence;have_equipment=true;}
+    if(battery_requests_&&xQueueReceive(battery_requests_,&message,0)==pdTRUE){battery=message.body;have_battery=true;}
+    const bool test=test_pending_.exchange(false);
+    if(!fresh&&!have_preferences&&!have_equipment&&!have_battery&&!test)return;
+    std::string body=R"({"version":1,"operations":{)";bool first=true;
+    const auto add=[&](const char *name,const std::string &value,bool get=false){
+      if(!first)body+=',';first=false;body+='"';body+=name;body+=R"(":{"method":")";
+      body+=get?"GET":"POST";body+=R"(","body":)";body+=value.empty()?"{}":value;body+='}';
+    };
+    bool logs=false;std::string archive;
+    if(fresh){
+      add("upload",snapshot.body);
+      std::string monitor(snapshot.body);if(!monitor.empty())monitor.pop_back();
+      monitor+=R"(,"equipment":)"+std::string(snapshot.equipment)+"}";add("monitor",monitor);
+      std::string history(snapshot.history_body);if(!history.empty())history.pop_back();
+      history+=R"(,"days":)"+std::string(snapshot.days);
+      const auto provider=archive_source_.load();archive=log_supported_&&provider?provider():std::string{};
+      logs=log_supported_&&(std::strlen(snapshot.errors)>2||!archive.empty());
+      if(logs)history+=R"(,"logs":{"errors":)"+std::string(snapshot.errors)+(archive.empty()?"":R"(,"archive":)"+archive)+"}";
+      history+='}';add("history",history);
+    }
+    if(have_battery)add("battery",battery);
+    if(have_preferences){add("preferences",preferences,preferences_get);next_config=now+30000000LL;}
+    if(have_equipment)add("equipment",equipment=="GET"?"{}":equipment,equipment=="GET");
+    if(test)add("test",R"({"test":true})");body+="}}";
+    Reply reply{ESP_FAIL,0,{}};
+    if(body.size()<=24576)reply=send(base_url_+"/device-sync.php?device="+(battery_?"pawpower":"tracer"),body.c_str(),true,false,15000);
+    if(!uploads_enabled_.load())return;
+    if(reply.status==404||reply.status==405||reply.status==501){sync_available_=false;next_sync_probe_=esp_timer_get_time()+300000000LL;}
+    bool valid=false;
+    // A partial/truncated envelope never acknowledges an archive or applies a command.
+    if(reply.error==ESP_OK&&reply.status==200&&!reply.truncated){
+      esphome::json::parse_json(reply.body,[&](JsonObject root)->bool{
+        if(!root["version"].is<int>()||root["version"].as<int>()!=1||!root["results"].is<JsonObject>())return false;
+        JsonObject results=root["results"].as<JsonObject>();
+        const auto code=[&](const char *name){return results[name]["status"].is<int>()?results[name]["status"].as<int>():503;};
+        const auto publish=[&](const char *name,QueueHandle_t target,uint32_t sequence,bool wrap){
+          auto &out=worker_reply_;std::memset(&out,0,sizeof(out));std::string data;
+          if(!results[name]["data"].is<JsonObject>())data="{}";
+          else data=esphome::json::build_json([&](JsonObject dest){dest.set(results[name]["data"].as<JsonObject>());});
+          if(wrap)data=R"({"sequence":)"+std::to_string(sequence)+R"(,"status":)"+std::to_string(code(name))+R"(,"data":)"+data+"}";
+          if(data.size()<sizeof(out.body)){std::memcpy(out.body,data.c_str(),data.size()+1);xQueueOverwrite(target,&out);}
+        };
+        if(fresh){
+          const auto upload=code("upload");last_upload_status_=upload==200?ACCEPTED:upload==401?AUTH_ERROR:SERVER_ERROR;status_=last_upload_status_.load();
+          alert_status_=code("monitor")==200?1:code("monitor")==404?2:code("monitor")==401?3:4;
+          const auto history=code("history");history_status_=history==200?1:history==404?2:history==401?3:4;
+          if(history==400||history==413)log_supported_=false;
+          if(history==200){
+            JsonObject data=results["history"]["data"].as<JsonObject>();
+            log_supported_=data["logs_supported"].is<bool>()&&data["logs_supported"].as<bool>();
+            if(logs&&!archive.empty()&&data["logs"].is<bool>()&&data["logs"].as<bool>())if(const auto ack=archive_accepted_.load())ack();
+          }
+        }
+        if(have_battery&&code("battery")==200)publish("battery",battery_results_,0,false);
+        if(have_preferences)publish("preferences",config_results_,preferences_sequence,true);
+        if(have_equipment)publish("equipment",equipment_results_,equipment_sequence,true);
+        if(test){
+          const auto status=code("test");JsonObject data=results["test"]["data"].as<JsonObject>();
+          test_status_=status==401?TEST_AUTH_ERROR:status==404?ENDPOINT_MISSING:TEST_FAILED;
+          if(status==200){
+            if(data["sent"].is<int>()&&data["sent"].as<int>()>0)test_status_=data["failed"].as<int>()>0?PARTIAL:SENT;
+            else{const std::string reason=data["reason"]|"";if(reason=="cooldown")test_status_=COOLDOWN;else if(reason=="push_disabled")test_status_=DISABLED;else if(reason=="no_registered_phone")test_status_=NO_PHONE;}
+          }
+        }
+        valid=true;return true;
+      });
+    }
+    if(!valid){
+      const int code=reply.error==ESP_OK&&!reply.truncated&&reply.status!=200?reply.status:503;
+      if(fresh){last_upload_status_=reply.error!=ESP_OK?NETWORK_ERROR:code==401?AUTH_ERROR:SERVER_ERROR;status_=last_upload_status_.load();alert_status_=history_status_=code==401?3:4;}
+      const auto failed=[&](QueueHandle_t target,uint32_t sequence){auto &out=worker_reply_;std::memset(&out,0,sizeof(out));const auto text=R"({"sequence":)"+std::to_string(sequence)+R"(,"status":)"+std::to_string(code)+R"(,"data":{}})";std::memcpy(out.body,text.c_str(),text.size()+1);xQueueOverwrite(target,&out);};
+      if(have_preferences)failed(config_results_,preferences_sequence);if(have_equipment)failed(equipment_results_,equipment_sequence);
+      if(test)test_status_=code==401?TEST_AUTH_ERROR:TEST_NETWORK_ERROR;
+    }
+  }
+
   static void run(void *context) { static_cast<Uploader *>(context)->work(); }
   void work() {
     auto &snapshot = worker_snapshot_;
@@ -350,6 +459,8 @@ class Uploader {
     int64_t next_config = 0;
     for (;;) {
       if (!uploads_enabled_.load()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }
+      probe_sync();
+      if(sync_available_){sync_work(next_config);continue;}
       if (battery_) {
         if (xQueueReceive(config_requests_, &config, 0) == pdTRUE) {
           sync_configuration(config.body, false, config.sequence);
@@ -359,8 +470,8 @@ class Uploader {
           next_config = esp_timer_get_time() + 30000000LL;
         }
       }
-      if (battery_ && xQueueReceive(battery_requests_, &config, 0) == pdTRUE) {
-        const auto reply=send(base_url_+"/battery-settings.php?device=pawpower",config.body,true);
+      if (battery_requests_ && xQueueReceive(battery_requests_, &config, 0) == pdTRUE) {
+        const auto reply=send(base_url_+(battery_?"/battery-settings.php?device=pawpower":"/tracer-control.php?device=tracer"),config.body,true);
         if (reply.error==ESP_OK && reply.status==200 && reply.body.size()<sizeof(config.body)) {
           std::memcpy(config.body,reply.body.c_str(),reply.body.size()+1);
           xQueueOverwrite(battery_results_,&config);

@@ -1,7 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/mysql-storage.php';
+if(is_file(__DIR__.'/storage-maintenance.flag')){http_response_code(503);header('Content-Type: application/json');header('Cache-Control: no-store');echo '{"error":"Storage maintenance"}';exit;}
 // PawPower server prototype 0.1. Keep this entire directory outside all document roots.
 function paw_json(array $value, int $status = 200): never {
+    if (isset($GLOBALS['paw_sync_context'])) throw new PawSyncResponse($value, $status);
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
@@ -10,12 +13,14 @@ function paw_json(array $value, int $status = 200): never {
     exit;
 }
 function paw_read(string $path, array $fallback = []): array {
+    if (($db=paw_storage_db()) && ($key=paw_storage_key($path))!==null) return paw_storage_read($db,$key,$fallback);
     if (!is_file($path)) return $fallback;
     $value = json_decode((string)file_get_contents($path), true, 32, JSON_THROW_ON_ERROR);
     if (!is_array($value)) throw new RuntimeException('Invalid stored data');
     return $value;
 }
 function paw_write(string $path, array $value): void {
+    if (($db=paw_storage_db()) && ($key=paw_storage_key($path))!==null) { paw_storage_write($db,$key,$value); return; }
     $tmp = tempnam(dirname($path), '.paw-');
     if ($tmp === false) throw new RuntimeException('Storage unavailable');
     try {
@@ -27,10 +32,11 @@ function paw_write(string $path, array $value): void {
     } finally { if (is_file($tmp)) unlink($tmp); }
 }
 function paw_lock(callable $fn): mixed {
+    if ($db=paw_storage_db()) return paw_storage_lock($db,$fn);
     $h = fopen(PAW_PRIVATE . '/state.lock', 'c');
     if ($h === false || !flock($h, LOCK_EX)) throw new RuntimeException('Storage locked');
     chmod(PAW_PRIVATE . '/state.lock', 0600);
-    try { return $fn(); } finally { flock($h, LOCK_UN); fclose($h); }
+    try { if(is_file(PAW_PRIVATE.'/storage-maintenance.flag'))throw new RuntimeException('Storage maintenance');return $fn(); } finally { flock($h, LOCK_UN); fclose($h); }
 }
 function paw_config(): array {
     $path = PAW_PRIVATE . '/config.php';
@@ -70,7 +76,7 @@ function paw_body(): array {
         paw_json(['error' => 'Use application/json'], 415);
     }
     if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 8192) paw_json(['error' => 'Body too large'], 413);
-    $raw = file_get_contents('php://input', false, null, 0, 8193);
+    $raw = $GLOBALS['paw_sync_context']['body'] ?? file_get_contents('php://input', false, null, 0, 8193);
     if ($raw === false || strlen($raw) > 8192) paw_json(['error' => 'Body too large'], 413);
     try { $body = json_decode($raw, true, 16, JSON_THROW_ON_ERROR); }
     catch (JsonException) { paw_json(['error' => 'Invalid JSON'], 400); }

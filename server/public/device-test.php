@@ -6,7 +6,7 @@ ini_set('display_errors', '0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 try {
-    require PAW_PRIVATE . '/backend.php';
+    if(!function_exists('paw_json')){require PAW_PRIVATE . '/backend.php';}
     if (($_SERVER['HTTPS'] ?? '') !== 'on' && ($_SERVER['SERVER_PORT'] ?? '') !== '443') {
         paw_json(['error' => 'HTTPS required'], 400);
     }
@@ -36,7 +36,7 @@ try {
             $id, 'test');
     });
     paw_json($result);
-} catch (Throwable $error) {
+} catch (Throwable $error) {if($error instanceof PawSyncResponse)throw $error;
     error_log('PawPower device test: ' . get_class($error));
     http_response_code(503);
     header('Content-Type: application/json');

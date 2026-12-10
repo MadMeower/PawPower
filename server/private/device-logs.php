@@ -63,8 +63,8 @@ function paw_log_record(string $device,array $logs,int $now):void {
         paw_write($path,$day);$meta['archive_received_at']=$now;
     }
     paw_write($metaPath,$meta);
-    foreach(['errors','readings']as$kind)foreach(glob(PAW_PRIVATE.'/unit-logs-'.$device.'-'.$kind.'-????-??-??.json')?:[]as$file)
-        if(substr(basename($file),-15,10)<paw_log_oldest($now))unlink($file);
+    foreach(['errors','readings']as$kind)foreach(paw_storage_glob(PAW_PRIVATE.'/unit-logs-'.$device.'-'.$kind.'-????-??-??.json')?:[]as$file)
+        if(substr(basename($file),-15,10)<paw_log_oldest($now))paw_storage_delete($file);
 }
 function paw_log_view(string $device,string $date,int $now):array {
     $meta=paw_read(PAW_PRIVATE.'/unit-logs-'.$device.'-latest.json');

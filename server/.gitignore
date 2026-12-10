@@ -6,3 +6,8 @@ private/.paw-*
 *.pem
 *.key
 *.log
+
+private/database.php
+private/database.pending.php
+private/storage-maintenance.flag
+private/mysql-export-*/

@@ -4,7 +4,7 @@ PHP 8.4 companion endpoints, notification rules, history, remote settings and si
 
 ## Package status
 
-This directory includes the shared backend helper and companion routes. **The original public `api.php` is not included yet.** These files extend an existing PawPower server; they are not a complete fresh-install package. Keep the working `api.php`, private configuration and service account in place.
+This directory now includes the original public `api.php`, shared backend, companion routes and consolidated device-sync endpoint. Preserve the existing private configuration and Firebase service account when deploying. See [Device sync and MySQL](DEVICE-SYNC-MYSQL.md) for staged deployment, optional database migration and rollback.
 
 ## Layout and private files
 
@@ -22,7 +22,7 @@ Do not put service-account credentials in Android, firmware or browser JavaScrip
 - [Notifications](NOTIFICATIONS.md), [equipment alerts](EQUIPMENT-ALERTS-UPDATE.md) and [webpage alerts](WEBPAGE-ALERTS-UPDATE.md).
 - [Battery settings](BATTERY-SETTINGS-UPDATE.md), [custom alert names](CUSTOM-ALERT-NAMES-UPDATE.md) and [app logs](APP-LOGS-UPDATE.md).
 
-Feature notes describe incremental deployments, not a replacement for the missing base API installer.
+Feature notes describe incremental deployments. Device sync can be deployed while retaining JSON storage; MySQL activation is a separate migration step.
 
 ## Fixture tests
 
@@ -30,6 +30,7 @@ Install Node.js, then from the repository root run `npm install --prefix server/
 
 ```text
 node server/validate-syntax.cjs
+node server/run-sync-tests.mjs
 node server/run-history-tests.mjs
 node server/run-rule-tests.mjs
 node server/run-battery-tests.mjs

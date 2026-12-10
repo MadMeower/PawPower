@@ -5,10 +5,10 @@ ini_set('display_errors', '0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 try {
-    require PAW_PRIVATE . '/backend.php';
-    require PAW_PRIVATE . '/notification-rules.php';
-    require PAW_PRIVATE . '/notification-settings.php';
-    require PAW_PRIVATE . '/equipment-alerts.php';
+    if(!function_exists('paw_json')){require PAW_PRIVATE . '/backend.php';}
+    if(!function_exists('paw_alert_definitions')){require PAW_PRIVATE . '/notification-rules.php';}
+    if(!function_exists('paw_notification_settings')){require PAW_PRIVATE . '/notification-settings.php';}
+    if(!function_exists('paw_equipment_defaults')){require PAW_PRIVATE . '/equipment-alerts.php';}
     if (($_SERVER['HTTPS'] ?? '') !== 'on' && ($_SERVER['SERVER_PORT'] ?? '') !== '443')
         paw_json(['error' => 'HTTPS required'], 400);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
@@ -18,7 +18,7 @@ try {
     $device = $_GET['device'] ?? 'pawpower';
     if (!is_string($device) || !in_array($device, ['pawpower','tracer'], true)) paw_json(['error'=>'Unauthorized'],401);
     paw_auth($config['device_tokens'][$device]);
-    $raw = file_get_contents('php://input', false, null, 0, 8193);
+    $raw = ($GLOBALS['paw_sync_context']['body'] ?? file_get_contents('php://input', false, null, 0, 8193));
     if ($raw === false || strlen($raw) > 8192) paw_json(['error' => 'Request too large'], 413);
     try {
         $body = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
@@ -67,7 +67,7 @@ try {
         return ['ok' => true, 'sent' => $sent, 'failed' => $failed, 'reason' => $reason];
     });
     paw_json($result);
-} catch (Throwable $error) {
+} catch (Throwable $error) {if($error instanceof PawSyncResponse)throw $error;
     error_log('PawPower notification rules: ' . get_class($error));
     http_response_code(503); header('Content-Type: application/json');
     echo '{"error":"Notification service unavailable"}';

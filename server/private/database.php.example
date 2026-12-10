@@ -1,0 +1,5 @@
+<?php
+// Keep outside the web root and out of Git. Use a dedicated PawPower database.
+// Prepare as database.pending.php; activate ONLY after import and verification.
+return ['host'=>'localhost','port'=>3306,'database'=>'YOUR_DATABASE',
+    'user'=>'YOUR_DATABASE_USER','password'=>'YOUR_DATABASE_PASSWORD'];
