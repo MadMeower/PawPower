@@ -1,3 +1,23 @@
+# Paw Power
+
+[Paw Power home](https://pawpower.cat-fi.com/) · **Battery** · [Tracer](https://github.com/MadMeower/PawPower-Tracer) · [Display](https://github.com/MadMeower/PawPower-Display) · [Website](https://github.com/MadMeower/PawPower-Web)
+
+[![Buy Donut a treat](https://img.shields.io/badge/Buy_Donut_a_treat-FFCC75?style=for-the-badge)](https://catscifi.com/#treats)
+
+Start in [modules/](modules/README.md) for the current firmware. The full project ZIP also contains the Android app and optional server sources.
+
+[Download source ZIP](https://github.com/MadMeower/PawPower/archive/refs/heads/esp32-s3.zip) · [Revision history](https://github.com/MadMeower/PawPower/commits/esp32-s3/)
+
+![Local dashboard with simulated readings](dashboard.jpg)
+
+~~~text
+WonVon / Junctek shunt ── RS-485 ── ESP32-S3 ── CAN ── EG4 6000XP
+~~~
+
+For the industrial board, see [PawPower.yaml](modules/PawPower.yaml) for GPIO assignments and [the setup guide](modules/README.md) for ESPHome requirements.
+
+**Source update** — Added the project links, sample dashboard and optional treat button. Firmware and device settings are unchanged.
+
 About:
 PawPower connects a Wonvon battery shunt to an EG4 6000XP inverter, translating battery readings from RS-485 into CAN communication. Available with or without a touchscreen, it provides local webpages for battery monitoring, settings, graphs, and daily energy totals.
 
