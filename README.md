@@ -1,6 +1,6 @@
 # Paw Power
 
-[Paw Power home](https://pawpower.cat-fi.com/) · **Battery** · [Tracer](https://github.com/MadMeower/PawPower-Tracer) · [Display](https://github.com/MadMeower/PawPower-Display) · [Website](https://github.com/MadMeower/PawPower-Web)
+[Paw Power home](https://pawpower.cat-fi.com/) · **Battery** · [Tracer](https://github.com/MadMeower/PawPower-Tracer) · [Display](https://github.com/MadMeower/PawPower-Display)
 
 [![Buy Donut a treat](https://img.shields.io/badge/Buy_Donut_a_treat-FFCC75?style=for-the-badge)](https://catscifi.com/#treats)
 
